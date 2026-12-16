@@ -166,7 +166,43 @@ class PhoneDirectory(context: Context) {
     private fun granted(p: String) =
         ContextCompat.checkSelfPermission(appContext, p) == PackageManager.PERMISSION_GRANTED
 
-    private companion object {
-        const val TAG = "PhoneDirectory"
+    companion object {
+        private const val TAG = "PhoneDirectory"
+
+        /** Converts a contact name to T9 keypad digits (A-C->2, D-F->3, ..., W-Z->9). */
+        fun toT9Digits(text: String): String = buildString(text.length) {
+            for (ch in text) {
+                when (ch.uppercaseChar()) {
+                    'A', 'B', 'C' -> append('2')
+                    'D', 'E', 'F' -> append('3')
+                    'G', 'H', 'I' -> append('4')
+                    'J', 'K', 'L' -> append('5')
+                    'M', 'N', 'O' -> append('6')
+                    'P', 'Q', 'R', 'S' -> append('7')
+                    'T', 'U', 'V' -> append('8')
+                    'W', 'X', 'Y', 'Z' -> append('9')
+                    in '0'..'9' -> append(ch)
+                }
+            }
+        }
+
+        /** Returns matching (contact, number) pairs for a dialpad query (digits or T9 name). */
+        fun matchDialpad(contacts: List<PhoneContact>, query: String, limit: Int = 20): List<Pair<PhoneContact, PhoneNumber>> {
+            val digits = query.filter { it.isDigit() }
+            if (digits.isEmpty()) return emptyList()
+            val results = ArrayList<Pair<PhoneContact, PhoneNumber>>()
+            for (c in contacts) {
+                val nameT9 = toT9Digits(c.name)
+                val nameMatch = nameT9.contains(digits)
+                for (num in c.numbers) {
+                    val numDigits = num.number.filter { it.isDigit() }
+                    if (numDigits.contains(digits) || nameMatch) {
+                        results += c to num
+                        if (results.size >= limit) return results
+                    }
+                }
+            }
+            return results
+        }
     }
 }

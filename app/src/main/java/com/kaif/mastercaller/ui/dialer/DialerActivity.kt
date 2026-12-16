@@ -3,9 +3,11 @@ package com.kaif.mastercaller.ui.dialer
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.text.format.DateUtils
 import android.widget.Toast
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -189,8 +192,8 @@ private fun PhoneScreen(initialNumber: String, startTab: String?, onBack: () -> 
                 when (tab) {
                     PhoneTab.FAVOURITES -> FavouritesTab(directory, contactsVersion, call, onOpen = { detail = it })
                     PhoneTab.RECENTS -> RecentsTab(directory, call)
-                    PhoneTab.CONTACTS -> ContactsTab(directory, contactsVersion, call, onOpen = { detail = it })
-                    PhoneTab.KEYPAD -> KeypadTab(initialNumber, call)
+                    PhoneTab.CONTACTS -> ContactsTab(directory, contactsVersion, call, onOpen = { detail = it }, onContactCreated = { contactsVersion++ })
+                    PhoneTab.KEYPAD -> KeypadTab(initialNumber, directory, contactsVersion, call, onContactCreated = { contactsVersion++ })
                 }
             }
             TabBar(tab) { tab = it }
@@ -294,7 +297,17 @@ private fun RecentsTab(directory: PhoneDirectory, call: (String) -> Unit) {
 // --- Contacts -------------------------------------------------------------------------------------
 
 @Composable
-private fun ContactsTab(directory: PhoneDirectory, version: Int, call: (String) -> Unit, onOpen: (PhoneContact) -> Unit) {
+private fun ContactsTab(
+    directory: PhoneDirectory,
+    version: Int,
+    call: (String) -> Unit,
+    onOpen: (PhoneContact) -> Unit,
+    onContactCreated: () -> Unit,
+) {
+    val context = LocalContext.current
+    val createContactLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onContactCreated()
+    }
     var allowed by remember { mutableStateOf(directory.canReadContacts()) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         allowed = directory.canReadContacts()
@@ -320,20 +333,45 @@ private fun ContactsTab(directory: PhoneDirectory, version: Int, call: (String) 
     val favourites = if (q.isEmpty()) filtered.filter { it.starred } else emptyList()
 
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text("Search ${all.size} contacts") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = McColors.TextMuted) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = McColors.Accent,
-                unfocusedBorderColor = McColors.Outline,
-                cursorColor = McColors.Accent,
-            ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search ${all.size} contacts") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = McColors.TextMuted) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = McColors.Accent,
+                    unfocusedBorderColor = McColors.Outline,
+                    cursorColor = McColors.Accent,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = {
+                    val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                        type = ContactsContract.RawContacts.CONTENT_TYPE
+                    }
+                    try {
+                        createContactLauncher.launch(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(McColors.Surface2)
+                    .border(1.dp, McColors.Outline, CircleShape),
+            ) {
+                Icon(Icons.Rounded.PersonAdd, "Create new contact", tint = McColors.Accent)
+            }
+        }
         if (filtered.isEmpty()) {
             EmptyNote(if (all.isEmpty()) "No contacts with phone numbers" else "No matches")
             return
@@ -436,46 +474,124 @@ private fun FavouritesTab(directory: PhoneDirectory, version: Int, call: (String
 
 // --- Keypad ---------------------------------------------------------------------------------------
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun KeypadTab(initial: String, call: (String) -> Unit) {
+private fun KeypadTab(
+    initial: String,
+    directory: PhoneDirectory,
+    contactsVersion: Int,
+    call: (String) -> Unit,
+    onContactCreated: () -> Unit,
+) {
+    val context = LocalContext.current
     var number by rememberSaveable { mutableStateOf(initial) }
+    val contacts by produceState<List<PhoneContact>>(emptyList(), contactsVersion) {
+        value = if (directory.canReadContacts()) withContext(Dispatchers.IO) { directory.loadContacts() } else emptyList()
+    }
+    val matches = remember(contacts, number) {
+        if (number.isBlank()) emptyList() else PhoneDirectory.matchDialpad(contacts, number)
+    }
+    val createContactLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onContactCreated()
+    }
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Spacer(Modifier.weight(1f))
-      Column(Modifier.widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.size(48.dp))
-            Text(
-                number.ifEmpty { " " },
-                style = MaterialTheme.typography.headlineLarge,
-                color = McColors.TextPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Box(Modifier.size(48.dp)) {
-                if (number.isNotEmpty()) {
-                    IconButton(onClick = { number = number.dropLast(1) }) {
-                        Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = McColors.TextSecondary)
+        if (matches.isNotEmpty()) {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
+            ) {
+                items(matches, key = { "${it.first.id}_${it.second.number}" }) { (contact, phone) ->
+                    ListRow(
+                        name = contact.name,
+                        photo = contact.photoUri,
+                        subtitle = {
+                            Text(
+                                "${phone.label} · ${phone.number}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = McColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        onCall = { call(phone.number) },
+                    )
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+
+        Column(Modifier.widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (number.isNotBlank()) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                                type = ContactsContract.RawContacts.CONTENT_TYPE
+                                putExtra(ContactsContract.Intents.Insert.PHONE, number)
+                            }
+                            try {
+                                createContactLauncher.launch(intent)
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, null, tint = McColors.Accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Create new contact", style = MaterialTheme.typography.labelLarge, color = McColors.Accent)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.size(48.dp))
+                Text(
+                    number.ifEmpty { " " },
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = McColors.TextPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    if (number.isNotEmpty()) {
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = { number = number.dropLast(1) },
+                                    onLongClick = { number = "" },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete", tint = McColors.TextSecondary)
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            DialPad(onKey = { number = (number + it).take(32) })
+            Spacer(Modifier.height(16.dp))
+            CircleActionButton(
+                icon = Icons.Rounded.Call,
+                label = "Call",
+                container = McColors.Answer,
+                content = McColors.Ink,
+                enabled = number.isNotBlank(),
+                onClick = { call(number) },
+            )
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(20.dp))
-        DialPad(onKey = { number = (number + it).take(32) })
-        Spacer(Modifier.height(20.dp))
-        CircleActionButton(
-            icon = Icons.Rounded.Call,
-            label = "Call",
-            container = McColors.Answer,
-            content = McColors.Ink,
-            enabled = number.isNotBlank(),
-            onClick = { call(number) },
-        )
-      }
-      Spacer(Modifier.weight(1f)) // equal space above and below: the keypad sits in the centre
+        if (matches.isEmpty()) {
+            Spacer(Modifier.weight(1f))
+        }
     }
 }
 
