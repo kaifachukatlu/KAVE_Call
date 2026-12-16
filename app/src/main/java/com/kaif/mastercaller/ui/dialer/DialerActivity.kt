@@ -509,6 +509,43 @@ private fun FavouritesTab(directory: PhoneDirectory, version: Int, call: (String
         EmptyNote("No favourites yet.\nOpen a contact and tap the star to add them here.")
         return
     }
+    var pickNumberFor by remember { mutableStateOf<PhoneContact?>(null) }
+    pickNumberFor?.let { contact ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pickNumberFor = null },
+            containerColor = McColors.Surface2,
+            titleContentColor = McColors.TextPrimary,
+            textContentColor = McColors.TextSecondary,
+            title = { Text("Call ${contact.name}", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contact.numbers.forEach { phone ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(McColors.Surface3)
+                                .clickable {
+                                    pickNumberFor = null
+                                    call(phone.number)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Call, null, tint = McColors.Accent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(phone.number, style = MaterialTheme.typography.titleSmall, color = McColors.TextPrimary)
+                                Text(phone.label, style = MaterialTheme.typography.bodySmall, color = McColors.TextMuted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+        )
+    }
+
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
@@ -521,7 +558,13 @@ private fun FavouritesTab(directory: PhoneDirectory, version: Int, call: (String
             Column(
                 Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .combinedClickable(onClick = { call(c.numbers.first().number) }, onLongClick = { onOpen(c) })
+                    .combinedClickable(
+                        onClick = {
+                            if (c.numbers.size <= 1) call(c.numbers.first().number)
+                            else pickNumberFor = c
+                        },
+                        onLongClick = { onOpen(c) },
+                    )
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -596,7 +639,7 @@ private fun KeypadTab(
         }
 
         Column(Modifier.widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (number.isNotBlank()) {
+            if (number.isNotBlank() && matches.isEmpty()) {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(16.dp))
