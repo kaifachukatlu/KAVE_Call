@@ -15,8 +15,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Bump BOTH for every release; the GitHub tag must match versionName (e.g. v1.2.0).
-        versionCode = 9
-        versionName = "1.7.2"
+        versionCode = 10
+        versionName = "1.7.3"
         // Real phones are ARM; dropping x86 builds of ML Kit's native code keeps the APK much smaller.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
