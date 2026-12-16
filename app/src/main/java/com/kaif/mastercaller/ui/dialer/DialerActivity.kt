@@ -262,8 +262,13 @@ private fun RecentsTab(directory: PhoneDirectory, call: (String) -> Unit) {
     }
     val context = LocalContext.current
     var expandedId by remember { mutableStateOf<Long?>(null) }
+    var missedOnly by rememberSaveable { mutableStateOf(false) }
     val createContactLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refresh++
+    }
+    val filteredList = remember(list, missedOnly) {
+        val base = if (missedOnly) list.filter { it.kind == CallKind.MISSED || it.kind == CallKind.REJECTED } else list
+        PhoneDirectory.groupRecents(base)
     }
     val todayCal = remember {
         java.util.Calendar.getInstance().apply {
@@ -276,85 +281,111 @@ private fun RecentsTab(directory: PhoneDirectory, call: (String) -> Unit) {
     val todayStart = todayCal.timeInMillis
     val yesterdayStart = todayStart - DateUtils.DAY_IN_MILLIS
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-        var lastBucket: String? = null
-        list.forEach { c ->
-            val bucket = when {
-                c.timeMillis >= todayStart -> "Today"
-                c.timeMillis >= yesterdayStart -> "Yesterday"
-                else -> "Older"
-            }
-            if (bucket != lastBucket) {
-                lastBucket = bucket
-                item(key = "rh-$bucket-${c.id}") { Header(bucket, null) }
-            }
-            item(key = c.id) {
-                val missed = c.kind == CallKind.MISSED || c.kind == CallKind.REJECTED
-                val (icon, tint) = when (c.kind) {
-                    CallKind.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived to McColors.Success
-                    CallKind.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade to McColors.TextMuted
-                    CallKind.MISSED, CallKind.REJECTED -> Icons.AutoMirrored.Rounded.CallMissed to McColors.Reject
-                    CallKind.BLOCKED -> Icons.Rounded.Block to McColors.Reject
-                    CallKind.OTHER -> Icons.Rounded.History to McColors.TextMuted
-                }
-                val durText = if (c.durationSec > 0) {
-                    val m = c.durationSec / 60
-                    val s = c.durationSec % 60
-                    if (m > 0) " · ${m}m ${s}s" else " · ${s}s"
-                } else ""
-                val isExpanded = expandedId == c.id
-                Column {
-                    ListRow(
-                        name = c.name ?: c.number.ifEmpty { "Private number" },
-                        photo = c.photoUri,
-                        nameColor = if (missed) McColors.Reject else McColors.TextPrimary,
-                        subtitle = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(icon, null, tint = tint, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    (if (c.name != null) "${c.number} · " else "") +
-                                        DateUtils.getRelativeTimeSpanString(c.timeMillis, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) +
-                                        durText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = McColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        onClick = { expandedId = if (isExpanded) null else c.id },
-                        onCall = if (c.number.isNotBlank()) ({ call(c.number) }) else null,
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(false to "All", true to "Missed").forEach { (isMissed, label) ->
+                val selected = missedOnly == isMissed
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) McColors.Accent else McColors.Surface2)
+                        .clickable { missedOnly = isMissed }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) McColors.Ink else McColors.TextSecondary,
                     )
-                    AnimatedVisibility(visible = isExpanded && c.number.isNotBlank()) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(start = 68.dp, end = 12.dp, bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (c.name == null) {
-                                Row(
-                                    Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(McColors.Surface2)
-                                        .clickable {
-                                            val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
-                                                type = ContactsContract.RawContacts.CONTENT_TYPE
-                                                putExtra(ContactsContract.Intents.Insert.PHONE, c.number)
-                                            }
-                                            try {
-                                                createContactLauncher.launch(intent)
-                                            } catch (_: Exception) {
-                                                Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.PersonAdd, null, tint = McColors.Accent, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+        if (filteredList.isEmpty()) {
+            EmptyNote("No missed calls")
+            return
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
+            var lastBucket: String? = null
+            filteredList.forEach { group ->
+                val c = group.latest
+                val bucket = when {
+                    c.timeMillis >= todayStart -> "Today"
+                    c.timeMillis >= yesterdayStart -> "Yesterday"
+                    else -> "Older"
+                }
+                if (bucket != lastBucket) {
+                    lastBucket = bucket
+                    item(key = "rh-$bucket-${c.id}") { Header(bucket, null) }
+                }
+                item(key = c.id) {
+                    val missed = c.kind == CallKind.MISSED || c.kind == CallKind.REJECTED
+                    val (icon, tint) = when (c.kind) {
+                        CallKind.INCOMING -> Icons.AutoMirrored.Rounded.CallReceived to McColors.Success
+                        CallKind.OUTGOING -> Icons.AutoMirrored.Rounded.CallMade to McColors.TextMuted
+                        CallKind.MISSED, CallKind.REJECTED -> Icons.AutoMirrored.Rounded.CallMissed to McColors.Reject
+                        CallKind.BLOCKED -> Icons.Rounded.Block to McColors.Reject
+                        CallKind.OTHER -> Icons.Rounded.History to McColors.TextMuted
+                    }
+                    val durText = if (c.durationSec > 0) {
+                        val m = c.durationSec / 60
+                        val s = c.durationSec % 60
+                        if (m > 0) " · ${m}m ${s}s" else " · ${s}s"
+                    } else ""
+                    val countSuffix = if (group.count > 1) " (${group.count})" else ""
+                    val displayName = (c.name ?: c.number.ifEmpty { "Private number" }) + countSuffix
+                    val isExpanded = expandedId == c.id
+                    Column {
+                        ListRow(
+                            name = displayName,
+                            photo = c.photoUri,
+                            nameColor = if (missed) McColors.Reject else McColors.TextPrimary,
+                            subtitle = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(icon, null, tint = tint, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Add to contact", style = MaterialTheme.typography.labelMedium, color = McColors.Accent)
+                                    Text(
+                                        (if (c.name != null) "${c.number} · " else "") +
+                                            DateUtils.getRelativeTimeSpanString(c.timeMillis, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) +
+                                            durText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = McColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            },
+                            onClick = { expandedId = if (isExpanded) null else c.id },
+                            onCall = if (c.number.isNotBlank()) ({ call(c.number) }) else null,
+                        )
+                        AnimatedVisibility(visible = isExpanded && c.number.isNotBlank()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 68.dp, end = 12.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (c.name == null) {
+                                    ActionChip("Add to contact") {
+                                        val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                                            type = ContactsContract.RawContacts.CONTENT_TYPE
+                                            putExtra(ContactsContract.Intents.Insert.PHONE, c.number)
+                                        }
+                                        try { createContactLauncher.launch(intent) } catch (_: Exception) {
+                                            Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                                ActionChip("SMS") {
+                                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(c.number)}"))
+                                    try { context.startActivity(intent) } catch (_: Exception) {}
+                                }
+                                ActionChip("Copy") {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Phone", c.number))
+                                    Toast.makeText(context, "Copied ${c.number}", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -641,25 +672,31 @@ private fun KeypadTab(
         Column(Modifier.widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (number.isNotBlank() && matches.isEmpty()) {
                 Row(
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
-                                type = ContactsContract.RawContacts.CONTENT_TYPE
-                                putExtra(ContactsContract.Intents.Insert.PHONE, number)
-                            }
-                            try {
-                                createContactLauncher.launch(intent)
-                            } catch (_: Exception) {
-                                Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(Icons.Rounded.PersonAdd, null, tint = McColors.Accent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Create new contact", style = MaterialTheme.typography.labelLarge, color = McColors.Accent)
+                    ActionChip("Create contact") {
+                        val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                            type = ContactsContract.RawContacts.CONTENT_TYPE
+                            putExtra(ContactsContract.Intents.Insert.PHONE, number)
+                        }
+                        try { createContactLauncher.launch(intent) } catch (_: Exception) {
+                            Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    ActionChip("Add to existing") {
+                        val intent = Intent(Intent.ACTION_INSERT_OR_EDIT).apply {
+                            type = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+                            putExtra(ContactsContract.Intents.Insert.PHONE, number)
+                        }
+                        try { createContactLauncher.launch(intent) } catch (_: Exception) {
+                            Toast.makeText(context, "No contacts app available", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    ActionChip("SMS") {
+                        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}"))
+                        try { context.startActivity(intent) } catch (_: Exception) {}
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -671,7 +708,21 @@ private fun KeypadTab(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                                val pasted = clip.filter { it.isDigit() || it in "+*#" }
+                                if (pasted.isNotEmpty()) {
+                                    number = (number + pasted).take(32)
+                                } else {
+                                    Toast.makeText(context, "Nothing to paste", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        ),
                 )
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     if (number.isNotEmpty()) {
@@ -761,6 +812,20 @@ private fun SmallAvatar(name: String, photo: Uri?, size: Dp) {
                 color = McColors.AccentSoft,
             )
         }
+    }
+}
+
+@Composable
+private fun ActionChip(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(McColors.Surface2)
+            .border(1.dp, McColors.Outline, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = McColors.Accent)
     }
 }
 

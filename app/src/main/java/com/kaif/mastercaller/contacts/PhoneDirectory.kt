@@ -38,6 +38,12 @@ data class RecentCall(
     val durationSec: Long,
 )
 
+data class GroupedRecentCall(
+    val latest: RecentCall,
+    val count: Int,
+    val ids: List<Long>,
+)
+
 /** Read-only access to the phone's contacts and call history (same data Google Phone shows). */
 class PhoneDirectory(context: Context) {
 
@@ -202,7 +208,29 @@ class PhoneDirectory(context: Context) {
                     }
                 }
             }
-            return results
+        /** Groups consecutive calls from the same number into a single row with a count. */
+        fun groupRecents(calls: List<RecentCall>): List<GroupedRecentCall> {
+            if (calls.isEmpty()) return emptyList()
+            val out = ArrayList<GroupedRecentCall>()
+            var current = calls[0]
+            var count = 1
+            var ids = mutableListOf(current.id)
+            fun norm(n: String) = n.filter { it.isDigit() || it == '+' }.takeLast(10)
+            for (i in 1 until calls.size) {
+                val next = calls[i]
+                val sameNumber = current.number.isNotBlank() && norm(current.number) == norm(next.number)
+                if (sameNumber) {
+                    count++
+                    ids.add(next.id)
+                } else {
+                    out += GroupedRecentCall(current, count, ids)
+                    current = next
+                    count = 1
+                    ids = mutableListOf(current.id)
+                }
+            }
+            out += GroupedRecentCall(current, count, ids)
+            return out
         }
     }
 }
