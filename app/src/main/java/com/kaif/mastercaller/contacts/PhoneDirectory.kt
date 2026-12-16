@@ -208,6 +208,9 @@ class PhoneDirectory(context: Context) {
                     }
                 }
             }
+            return results
+        }
+
         /** Groups consecutive calls from the same number into a single row with a count. */
         fun groupRecents(calls: List<RecentCall>): List<GroupedRecentCall> {
             if (calls.isEmpty()) return emptyList()
