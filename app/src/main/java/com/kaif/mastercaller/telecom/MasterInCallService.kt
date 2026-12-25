@@ -165,8 +165,12 @@ class MasterInCallService : InCallService(), CallManager.Listener {
             if (n != null) {
                 lastOngoing = n
                 val type = if (Build.VERSION.SDK_INT >= 30) {
+                    val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                        this, android.Manifest.permission.RECORD_AUDIO,
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or
-                        (if (CallRecorder.state.value.recording) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+                        (if (hasMic && (CallRecorder.state.value.recording || MasterCallerApp.instance.speech.listening.value))
+                            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
                 } else 0
                 androidx.core.app.ServiceCompat.startForeground(this, id, n, type)
                 foregroundOn = true

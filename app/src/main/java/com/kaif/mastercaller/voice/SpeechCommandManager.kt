@@ -98,29 +98,40 @@ class SpeechCommandManager(context: Context) {
             return
         }
         recognizer = r
+        var offline = preferOffline
+        Log.i(TAG, "start session=$mySession lang=$languageTag offline=$offline remainingMs=${remaining(deadline)}")
 
-        fun retryOrFinish(message: String, heard: String? = null) {
+        fun retryOrFinish(message: String, heard: String? = null, useOffline: Boolean = offline) {
             if (remaining(deadline) > RESTART_MIN_MS) {
-                start(mySession, languageTag, preferOffline, deadline)
+                handler.postDelayed({
+                    if (session == mySession) start(mySession, languageTag, useOffline, deadline)
+                }, 200)
             } else {
                 complete(mySession, ListenResult(null, heard, message))
             }
         }
 
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
+            override fun onReadyForSpeech(params: Bundle?) {
+                Log.i(TAG, "onReadyForSpeech session=$mySession")
+            }
+            override fun onBeginningOfSpeech() {
+                Log.i(TAG, "onBeginningOfSpeech session=$mySession")
+            }
             override fun onRmsChanged(rmsdB: Float) {
                 if (session == mySession) _level.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             }
             override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() = Unit
+            override fun onEndOfSpeech() {
+                Log.i(TAG, "onEndOfSpeech session=$mySession")
+            }
             override fun onPartialResults(partialResults: Bundle?) = Unit
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
             override fun onResults(results: Bundle?) {
                 if (session != mySession) return
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                Log.i(TAG, "onResults session=$mySession list=$list")
                 val command = VoiceCommandParser.parseBest(list)
                 if (command != null) {
                     complete(mySession, ListenResult(command, list.firstOrNull(), null))
@@ -131,26 +142,47 @@ class SpeechCommandManager(context: Context) {
 
             override fun onError(error: Int) {
                 if (session != mySession) return
+                Log.w(TAG, "onError session=$mySession error=$error offline=$offline remainingMs=${remaining(deadline)}")
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH,
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retryOrFinish("No command heard")
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                    SpeechRecognizer.ERROR_CLIENT -> handler.postDelayed({
-                        if (session == mySession) retryOrFinish("Speech recognizer is busy")
+                    SpeechRecognizer.ERROR_AUDIO -> handler.postDelayed({
+                        if (session == mySession) retryOrFinish(
+                            if (error == SpeechRecognizer.ERROR_AUDIO) "Microphone is unavailable right now"
+                            else "Speech recognizer is busy",
+                        )
                     }, 250)
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        if (offline) {
+                            offline = false
+                            retryOrFinish("Voice recognition error", useOffline = false)
+                        } else {
+                            retryOrFinish("Speech recognizer is busy")
+                        }
+                    }
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                         complete(mySession, ListenResult(null, null, "Microphone permission is off"))
                     SpeechRecognizer.ERROR_NETWORK,
                     SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                    SpeechRecognizer.ERROR_SERVER ->
-                        complete(mySession, ListenResult(null, null, "Voice recognition needs internet or an offline language pack"))
+                    SpeechRecognizer.ERROR_SERVER -> {
+                        if (offline) {
+                            offline = false
+                            retryOrFinish("Voice recognition needs internet or an offline language pack", useOffline = false)
+                        } else {
+                            complete(mySession, ListenResult(null, null, "Voice recognition needs internet or an offline language pack"))
+                        }
+                    }
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                        complete(mySession, ListenResult(null, null, "Recognition language not available on this phone"))
-                    SpeechRecognizer.ERROR_AUDIO -> handler.postDelayed({
-                        if (session == mySession) retryOrFinish("Microphone is unavailable right now")
-                    }, 300)
-                    else -> complete(mySession, ListenResult(null, null, "Voice recognition error ($error)"))
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
+                        if (offline) {
+                            offline = false
+                            retryOrFinish("Recognition language not available offline", useOffline = false)
+                        } else {
+                            complete(mySession, ListenResult(null, null, "Recognition language not available on this phone"))
+                        }
+                    }
+                    else -> retryOrFinish("Voice recognition error ($error)")
                 }
             }
         })
@@ -200,6 +232,6 @@ class SpeechCommandManager(context: Context) {
 
     private companion object {
         const val TAG = "SpeechCommandManager"
-        const val RESTART_MIN_MS = 1_800L
+        const val RESTART_MIN_MS = 900L
     }
 }

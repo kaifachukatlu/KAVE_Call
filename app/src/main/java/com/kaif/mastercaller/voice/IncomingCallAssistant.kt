@@ -162,7 +162,7 @@ class IncomingCallAssistant(context: Context) {
             setPhase(callId, AssistantPhase.Announcing(text))
             app.announcer.speakAwait(spoken, AnnouncementHelper.Purpose.CALL)
             if (!isStillRinging(callId)) return
-            delay(250) // let TTS release audio focus before opening the microphone
+            delay(350) // let Google TTS release audio focus before opening the microphone
             if (listen) listenForCommand(callId, settings) else setPhase(callId, AssistantPhase.Ringing)
         } finally {
             resumeIfStillRinging(callId)
