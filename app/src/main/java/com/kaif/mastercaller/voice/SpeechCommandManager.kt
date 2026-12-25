@@ -147,8 +147,9 @@ class SpeechCommandManager(context: Context) {
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                         complete(mySession, ListenResult(null, null, "Recognition language not available on this phone"))
-                    SpeechRecognizer.ERROR_AUDIO ->
-                        complete(mySession, ListenResult(null, null, "Microphone is unavailable right now"))
+                    SpeechRecognizer.ERROR_AUDIO -> handler.postDelayed({
+                        if (session == mySession) retryOrFinish("Microphone is unavailable right now")
+                    }, 300)
                     else -> complete(mySession, ListenResult(null, null, "Voice recognition error ($error)"))
                 }
             }
